@@ -1,6 +1,7 @@
 from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from src.database import db
+from src import session
 from datetime import datetime, timedelta
 from .imei_dialog import ImeiInputDialog
 
@@ -275,9 +276,22 @@ class PembelianDialog(QDialog):
             return
         
         try:
+            with db.transaction():
+                self._simpan_transaksi()
+            QMessageBox.information(self, "Sukses", f"Pembelian {self.txt_no_faktur.text()} berhasil disimpan!")
+            self.accept()
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Gagal menyimpan: {str(e)}")
+
+    def _simpan_transaksi(self):
             total = sum(item['subtotal'] for item in self.items)
             bayar = float(self.txt_bayar.text() or 0)
-            status = 'lunas' if bayar >= total else 'hutang'
+            if bayar < 0:
+                raise ValueError("Pembayaran tidak boleh negatif.")
+            if bayar > total:
+                raise ValueError("Pembayaran tidak boleh melebihi total pembelian.")
+            sisa_hutang = max(0, total - bayar)
+            status = 'lunas' if sisa_hutang <= 0 else 'hutang'
             
             # Insert header
             db.execute("""
@@ -292,7 +306,7 @@ class PembelianDialog(QDialog):
                 'cash' if 'Cash' in self.cmb_pembayaran.currentText() else 'kredit',
                 self.cmb_kas.currentData(),
                 status,
-                'admin'  # TODO: Get from login session
+                session.get_username()
             ))
             
             pembelian_id = db.lastrowid
@@ -317,22 +331,23 @@ class PembelianDialog(QDialog):
                 """, (item['barang_id'], item['qty'], current_stock, self.txt_no_faktur.text()))
 
                 # Simpan IMEI jika barang serial
-                for imei in item.get("serials") or []:
+                for unit in item.get("serials") or []:
+                    # Kompatibilitas dengan data lama yang masih berupa string IMEI.
+                    if isinstance(unit, str): unit = {"imei": unit}
                     db.execute("""
-                        INSERT INTO imei (barang_id, imei, status, pembelian_id)
-                        VALUES (%s, %s, 'ready', %s)
-                    """, (item['barang_id'], imei, pembelian_id))
+                        INSERT INTO imei (barang_id, imei, imei2, serial_number, status, pembelian_id)
+                        VALUES (%s, %s, %s, %s, 'ready', %s)
+                    """, (item['barang_id'], unit.get("imei"), unit.get("imei2"), unit.get("serial_number"), pembelian_id))
 
-            if status == 'lunas' and self.cmb_kas.currentData():
-                db.execute("""
-                    UPDATE kas SET saldo = saldo - %s WHERE id = %s
-                """, (total, self.cmb_kas.currentData()))
+            if bayar > 0 and self.cmb_kas.currentData():
+                db.execute("UPDATE kas SET saldo = saldo - %s WHERE id = %s", (bayar, self.cmb_kas.currentData()))
+                db.execute("INSERT INTO kas_mutasi (kas_id,tipe,jumlah,referensi,keterangan,operator) VALUES (%s,'keluar',%s,%s,%s,%s)",
+                           (self.cmb_kas.currentData(), bayar, self.txt_no_faktur.text(), "Pembayaran pembelian", session.get_username()))
+            if sisa_hutang > 0:
+                db.execute(
+                    "UPDATE supplier SET saldo_hutang = COALESCE(saldo_hutang,0) + %s WHERE id = %s",
+                    (sisa_hutang, self.cmb_supplier.currentData()),
+                )
 
-            QMessageBox.information(
-                self, "Sukses",
-                f"Pembelian {self.txt_no_faktur.text()} berhasil disimpan!"
-            )
-            self.accept()
 
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Gagal menyimpan: {str(e)}")
+

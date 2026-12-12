@@ -25,6 +25,10 @@ class MasterBarangDialog(QDialog):
         self.txt_harga_jual = QLineEdit("0")
         self.txt_stok = QLineEdit("0")
         self.chk_serial = QCheckBox("Barang Serial/IMEI (HP, Laptop, dll)")
+        self.spn_garansi = QSpinBox()
+        self.spn_garansi.setRange(0, 60)
+        self.spn_garansi.setSuffix(" bulan")
+        self.spn_garansi.setSpecialValueText("Tanpa garansi")
         
         # Supplier combo
         self.cmb_supplier = QComboBox()
@@ -56,7 +60,9 @@ class MasterBarangDialog(QDialog):
         form.addWidget(QLabel("Supplier:"), 4, 2)
         form.addWidget(self.cmb_supplier, 4, 3)
         
-        form.addWidget(self.chk_serial, 5, 0, 1, 4)
+        form.addWidget(QLabel("Garansi:"), 5, 0)
+        form.addWidget(self.spn_garansi, 5, 1)
+        form.addWidget(self.chk_serial, 6, 0, 1, 4)
         
         form_group.setLayout(form)
         layout.addWidget(form_group)
@@ -112,12 +118,23 @@ class MasterBarangDialog(QDialog):
             self.table.setItem(i, 6, QTableWidgetItem("Ya" if row['is_serial'] == 'Y' else 'Tidak'))
     
     def load_to_form(self, item):
-        row = item.row()
-        self.txt_kode.setText(self.table.item(row, 0).text())
-        self.txt_barcode.setText(self.table.item(row, 1).text())
-        self.txt_nama.setText(self.table.item(row, 2).text())
-        self.txt_kategori.setText(self.table.item(row, 3).text())
-    
+        kode = self.table.item(item.row(), 0).text()
+        row = db.fetchone("SELECT * FROM barang WHERE kode = %s", (kode,))
+        if not row:
+            return
+        self.txt_kode.setText(row['kode'] or '')
+        self.txt_barcode.setText(row['barcode'] or '')
+        self.txt_nama.setText(row['nama'] or '')
+        self.txt_kategori.setText(row['kategori'] or '')
+        self.txt_satuan.setText(row['satuan'] or 'PCS')
+        self.txt_harga_beli.setText(str(int(float(row['harga_beli'] or 0))))
+        self.txt_harga_jual.setText(str(int(float(row['harga_jual'] or 0))))
+        self.txt_stok.setText(str(row['stok'] or 0))
+        self.chk_serial.setChecked((row['is_serial'] or 'N') == 'Y')
+        self.spn_garansi.setValue(int(row.get('garansi_bulan') or 0))
+        idx = self.cmb_supplier.findData(row['supplier_id'])
+        self.cmb_supplier.setCurrentIndex(idx if idx >= 0 else 0)
+
     def simpan(self):
         try:
             data = {
@@ -130,12 +147,20 @@ class MasterBarangDialog(QDialog):
                 'harga_jual': float(self.txt_harga_jual.text() or 0),
                 'stok': int(self.txt_stok.text() or 0),
                 'supplier_id': self.cmb_supplier.currentData(),
-                'is_serial': 'Y' if self.chk_serial.isChecked() else 'N'
+                'is_serial': 'Y' if self.chk_serial.isChecked() else 'N',
+                'garansi_bulan': self.spn_garansi.value(),
             }
             
             if not data['kode'] or not data['nama']:
                 QMessageBox.warning(self, "Peringatan", "Kode dan Nama barang harus diisi!")
                 return
+
+            if data['is_serial'] == 'Y' and data['stok'] != 0:
+                data['stok'] = 0  # stok barang serial hanya dari pembelian + input IMEI
+                QMessageBox.information(
+                    self, "Barang Serial",
+                    "Stok awal barang serial diset 0. Tambah stok lewat menu Pembelian "
+                    "(scan IMEI) agar stok dan IMEI selalu sinkron.")
             
             # Check if exists
             exists = db.fetchone("SELECT id FROM barang WHERE kode = %s", (data['kode'],))
@@ -143,18 +168,20 @@ class MasterBarangDialog(QDialog):
             if exists:
                 db.execute("""
                     UPDATE barang SET barcode=%s, nama=%s, kategori=%s, satuan=%s,
-                    harga_beli=%s, harga_jual=%s, supplier_id=%s, is_serial=%s
+                    harga_beli=%s, harga_jual=%s, supplier_id=%s, is_serial=%s,
+                    garansi_bulan=%s
                     WHERE kode=%s
                 """, (data['barcode'], data['nama'], data['kategori'], data['satuan'],
                       data['harga_beli'], data['harga_jual'], data['supplier_id'],
-                      data['is_serial'], data['kode']))
+                      data['is_serial'], data['garansi_bulan'], data['kode']))
                 QMessageBox.information(self, "Sukses", "Data barang berhasil diupdate!")
             else:
                 db.execute("""
-                    INSERT INTO barang (kode, barcode, nama, kategori, satuan, harga_beli, harga_jual, stok, supplier_id, is_serial)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    INSERT INTO barang (kode, barcode, nama, kategori, satuan, harga_beli, harga_jual, stok, supplier_id, is_serial, garansi_bulan)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """, (data['kode'], data['barcode'], data['nama'], data['kategori'], data['satuan'],
-                      data['harga_beli'], data['harga_jual'], data['stok'], data['supplier_id'], data['is_serial']))
+                      data['harga_beli'], data['harga_jual'], data['stok'], data['supplier_id'], data['is_serial'],
+                      data['garansi_bulan']))
                 QMessageBox.information(self, "Sukses", "Data barang berhasil disimpan!")
             
             self.clear_form()
@@ -172,6 +199,8 @@ class MasterBarangDialog(QDialog):
         self.txt_harga_jual.setText("0")
         self.txt_stok.setText("0")
         self.chk_serial.setChecked(False)
+        self.spn_garansi.setValue(0)
+        self.cmb_supplier.setCurrentIndex(0)
         self.txt_kode.setFocus()
 
 

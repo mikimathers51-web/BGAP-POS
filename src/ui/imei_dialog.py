@@ -7,6 +7,7 @@ IMEI / Serial Number dialogs for BGAP POS
 from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
+from datetime import datetime
 from src.database import db
 
 
@@ -36,16 +37,16 @@ class ImeiInputDialog(QDialog):
         self.lbl_progress.setStyleSheet("font-size: 16px; font-weight: bold;")
         layout.addWidget(self.lbl_progress)
 
-        row = QHBoxLayout()
-        self.txt_imei = QLineEdit()
-        self.txt_imei.setPlaceholderText("Scan / ketik IMEI di sini...")
+        form = QGridLayout()
+        self.txt_imei = QLineEdit(); self.txt_imei.setPlaceholderText("IMEI 1 (wajib)")
+        self.txt_imei2 = QLineEdit(); self.txt_imei2.setPlaceholderText("IMEI 2 (opsional)")
+        self.txt_serial = QLineEdit(); self.txt_serial.setPlaceholderText("Serial Number (opsional)")
         self.txt_imei.returnPressed.connect(self.add_imei)
-        row.addWidget(self.txt_imei)
-
-        btn_add = QPushButton("Tambah")
-        btn_add.clicked.connect(self.add_imei)
-        row.addWidget(btn_add)
-        layout.addLayout(row)
+        form.addWidget(QLabel("IMEI 1"),0,0); form.addWidget(self.txt_imei,0,1)
+        form.addWidget(QLabel("IMEI 2"),1,0); form.addWidget(self.txt_imei2,1,1)
+        form.addWidget(QLabel("Serial"),2,0); form.addWidget(self.txt_serial,2,1)
+        btn_add = QPushButton("Tambah Unit"); btn_add.clicked.connect(self.add_imei)
+        form.addWidget(btn_add,3,1); layout.addLayout(form)
 
         self.list_widget = QListWidget()
         layout.addWidget(self.list_widget)
@@ -71,34 +72,26 @@ class ImeiInputDialog(QDialog):
 
     def add_imei(self):
         imei = self.txt_imei.text().strip().upper()
-        self.txt_imei.clear()
-        if not imei:
+        imei2 = self.txt_imei2.text().strip().upper()
+        serial = self.txt_serial.text().strip().upper()
+        if not imei: return
+        if len(imei) < 8 or (imei2 and len(imei2) < 8):
+            QMessageBox.warning(self, "IMEI", "IMEI 1/2 terlalu pendek (minimal 8 karakter).")
             return
-
-        if len(imei) < 8:
-            QMessageBox.warning(self, "IMEI", "IMEI terlalu pendek (minimal 8 karakter).")
-            return
-
-        if imei in self.serials:
-            QMessageBox.warning(self, "IMEI", f"IMEI {imei} sudah diinput di list ini.")
-            return
-
-        # Cek di database
-        existing = db.fetchone("SELECT id, status FROM imei WHERE imei = %s", (imei,))
-        if existing:
-            QMessageBox.warning(
-                self, "IMEI",
-                f"IMEI {imei} sudah terdaftar di sistem (status: {existing['status']})."
-            )
-            return
+        if any(x.get("imei") == imei or (imei2 and (x.get("imei") == imei2 or x.get("imei2") == imei2)) for x in self.serials):
+            QMessageBox.warning(self, "IMEI", "IMEI sudah ada pada daftar unit ini."); return
+        for value in [imei, imei2]:
+            if value and db.fetchone("SELECT id FROM imei WHERE imei=%s OR imei2=%s", (value,value)):
+                QMessageBox.warning(self, "IMEI", f"Nomor {value} sudah terdaftar di sistem."); return
 
         if len(self.serials) >= self.qty:
             QMessageBox.information(self, "IMEI", f"Sudah cukup {self.qty} IMEI.")
             return
 
-        self.serials.append(imei)
-        self.list_widget.addItem(imei)
-        self._update_progress()
+        self.serials.append({"imei": imei, "imei2": imei2 or None, "serial_number": serial or None})
+        self.list_widget.addItem(imei + (f" / {imei2}" if imei2 else "") + (f" — SN {serial}" if serial else ""))
+        self.txt_imei.clear(); self.txt_imei2.clear(); self.txt_serial.clear()
+        self._update_progress(); self.txt_imei.setFocus()
 
     def remove_selected(self):
         row = self.list_widget.currentRow()
@@ -125,11 +118,12 @@ class ImeiInputDialog(QDialog):
 class ImeiSelectDialog(QDialog):
     """Dialog pilih IMEI tersedia saat penjualan barang serial."""
 
-    def __init__(self, parent=None, barang_id=None, barang_nama="", qty=1):
+    def __init__(self, parent=None, barang_id=None, barang_nama="", qty=1, exclude_ids=None):
         super().__init__(parent)
         self.barang_id = barang_id
         self.qty = max(1, int(qty))
         self.selected = []
+        self.exclude_ids = set(exclude_ids or [])
 
         self.setWindowTitle(f"Pilih IMEI — {barang_nama}")
         self.setMinimumSize(520, 450)
@@ -169,9 +163,9 @@ class ImeiSelectDialog(QDialog):
         btn_row.addWidget(btn_batal)
         layout.addLayout(btn_row)
 
-        self.load_data()
+        self.load_data(warn=True)
 
-    def load_data(self):
+    def load_data(self, *_args, warn=False):
         keyword = self.txt_cari.text().strip()
         if keyword:
             rows = db.fetchall(
@@ -192,6 +186,9 @@ class ImeiSelectDialog(QDialog):
                 (self.barang_id,),
             )
 
+        # sembunyikan IMEI yang sudah masuk keranjang
+        rows = [r for r in rows if r["id"] not in self.exclude_ids]
+
         self.table.setRowCount(len(rows))
         self._checks = []
         for i, r in enumerate(rows):
@@ -207,7 +204,7 @@ class ImeiSelectDialog(QDialog):
             self.table.setItem(i, 1, QTableWidgetItem(r["imei"]))
             self.table.setItem(i, 2, QTableWidgetItem(r["status"]))
 
-        if not rows:
+        if not rows and warn:
             QMessageBox.warning(
                 self, "IMEI",
                 "Tidak ada IMEI ready untuk barang ini.\n"
@@ -245,7 +242,7 @@ class ImeiTrackingDialog(QDialog):
         # Filter bar
         filter_row = QHBoxLayout()
         self.txt_cari = QLineEdit()
-        self.txt_cari.setPlaceholderText("Cari IMEI / kode barang / nama...")
+        self.txt_cari.setPlaceholderText("Cari IMEI / barang / pembeli / no. faktur...")
         self.txt_cari.textChanged.connect(self.load_data)
         filter_row.addWidget(self.txt_cari)
 
@@ -264,9 +261,10 @@ class ImeiTrackingDialog(QDialog):
         layout.addWidget(self.lbl_stats)
 
         self.table = QTableWidget()
-        self.table.setColumnCount(6)
+        self.table.setColumnCount(9)
         self.table.setHorizontalHeaderLabels(
-            ["IMEI", "Kode Barang", "Nama Barang", "Status", "Tgl Input", "Keterangan"]
+            ["IMEI", "Kode Barang", "Nama Barang", "Status", "Tgl Input",
+             "Pembeli", "Faktur Jual", "Tgl Jual", "Garansi s/d"]
         )
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
@@ -276,7 +274,7 @@ class ImeiTrackingDialog(QDialog):
 
         # Actions
         act = QHBoxLayout()
-        btn_return = QPushButton("Tandai Return (selected)")
+        btn_return = QPushButton("↩️ Retur Penjualan (terpilih)")
         btn_return.clicked.connect(self.mark_return)
         act.addWidget(btn_return)
         act.addStretch()
@@ -294,9 +292,14 @@ class ImeiTrackingDialog(QDialog):
         sql = """
             SELECT i.id, i.imei, i.status, i.created_at,
                    b.kode, b.nama,
-                   i.pembelian_id, i.penjualan_id
+                   i.pembelian_id, i.penjualan_id,
+                   i.tgl_jual, i.garansi_sampai,
+                   p.no_faktur AS faktur_jual,
+                   pl.nama AS pembeli, pl.telepon AS telp
             FROM imei i
             JOIN barang b ON b.id = i.barang_id
+            LEFT JOIN penjualan p ON p.id = i.penjualan_id
+            LEFT JOIN pelanggan pl ON pl.id = p.pelanggan_id
             WHERE 1=1
         """
         params = []
@@ -306,9 +309,10 @@ class ImeiTrackingDialog(QDialog):
             params.append(status)
 
         if keyword:
-            sql += " AND (i.imei LIKE %s OR b.kode LIKE %s OR b.nama LIKE %s)"
+            sql += (" AND (i.imei LIKE %s OR b.kode LIKE %s OR b.nama LIKE %s"
+                    " OR p.no_faktur LIKE %s OR pl.nama LIKE %s OR pl.telepon LIKE %s)")
             kw = f"%{keyword}%"
-            params.extend([kw, kw, kw])
+            params.extend([kw, kw, kw, kw, kw, kw])
 
         sql += " ORDER BY i.id DESC LIMIT 500"
 
@@ -328,12 +332,19 @@ class ImeiTrackingDialog(QDialog):
                 status_item.setForeground(QColor("#e74c3c"))
             self.table.setItem(i, 3, status_item)
             self.table.setItem(i, 4, QTableWidgetItem(str(r["created_at"] or "")[:19]))
-            ket = []
-            if r.get("pembelian_id"):
-                ket.append(f"Beli#{r['pembelian_id']}")
-            if r.get("penjualan_id"):
-                ket.append(f"Jual#{r['penjualan_id']}")
-            self.table.setItem(i, 5, QTableWidgetItem(" | ".join(ket)))
+            pembeli = r.get("pembeli") or ""
+            if pembeli and r.get("telp"):
+                pembeli += f" ({r['telp']})"
+            self.table.setItem(i, 5, QTableWidgetItem(pembeli))
+            self.table.setItem(i, 6, QTableWidgetItem(r.get("faktur_jual") or ""))
+            self.table.setItem(i, 7, QTableWidgetItem(str(r.get("tgl_jual") or "")[:10]))
+            gar = str(r.get("garansi_sampai") or "")[:10]
+            gar_item = QTableWidgetItem("")
+            if gar and r["status"] == "sold":
+                aktif = gar >= datetime.now().strftime("%Y-%m-%d")
+                gar_item.setText(f"{gar}  ({'aktif' if aktif else 'habis'})")
+                gar_item.setForeground(QColor("#27ae60" if aktif else "#e74c3c"))
+            self.table.setItem(i, 8, gar_item)
 
         # Stats
         stats = db.fetchall(
@@ -343,41 +354,17 @@ class ImeiTrackingDialog(QDialog):
         self.lbl_stats.setText(" | ".join(parts) if parts else "Belum ada data IMEI")
 
     def mark_return(self):
+        """Retur kini lewat menu Retur Penjualan (uang, stok, piutang ikut tercatat)."""
         row = self.table.currentRow()
         if row < 0:
             QMessageBox.information(self, "IMEI", "Pilih baris IMEI dulu.")
             return
-        imei_id = self._row_ids[row]
         imei_val = self.table.item(row, 0).text()
         status = self.table.item(row, 3).text()
         if status != "sold":
-            QMessageBox.warning(self, "IMEI", "Hanya IMEI berstatus sold yang bisa di-return.")
+            QMessageBox.warning(self, "IMEI", "Hanya IMEI berstatus sold yang bisa diretur.")
             return
-        reply = QMessageBox.question(
-            self, "Return IMEI",
-            f"Tandai IMEI {imei_val} sebagai return dan kembalikan stok?",
-            QMessageBox.Yes | QMessageBox.No,
-        )
-        if reply != QMessageBox.Yes:
-            return
-
-        rowdata = db.fetchone("SELECT barang_id FROM imei WHERE id = %s", (imei_id,))
-        if not rowdata:
-            return
-        db.execute(
-            "UPDATE imei SET status = 'return', penjualan_id = NULL WHERE id = %s",
-            (imei_id,),
-        )
-        db.execute(
-            "UPDATE barang SET stok = stok + 1 WHERE id = %s",
-            (rowdata["barang_id"],),
-        )
-        db.execute(
-            """
-            INSERT INTO stok_history (barang_id, tipe, qty, referensi, keterangan)
-            VALUES (%s, 'in', 1, %s, 'Return IMEI')
-            """,
-            (rowdata["barang_id"], imei_val),
-        )
-        QMessageBox.information(self, "IMEI", f"IMEI {imei_val} berhasil di-return.")
+        from .retur_dialog import ReturPenjualanDialog
+        ReturPenjualanDialog(self, imei=imei_val).exec_()
         self.load_data()
+
