@@ -2,6 +2,7 @@ from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from src.database import db
 from datetime import datetime, timedelta
+from .imei_dialog import ImeiInputDialog
 
 class PembelianDialog(QDialog):
     def __init__(self, parent=None):
@@ -178,39 +179,53 @@ class PembelianDialog(QDialog):
         kode = self.txt_kode_barang.text()
         if not kode:
             return
-        
+
         barang = db.fetchone("SELECT * FROM barang WHERE kode = %s", (kode,))
         if not barang:
             QMessageBox.warning(self, "Error", "Barang tidak ditemukan!")
             return
-        
+
         qty = int(self.txt_qty.text() or 0)
+        if qty <= 0:
+            QMessageBox.warning(self, "Error", "Qty harus lebih dari 0!")
+            return
+
         harga = float(self.txt_harga.text() or 0)
         diskon = float(self.txt_diskon.text() or 0)
         subtotal = (qty * harga) - diskon
-        
+
+        serials = []
+        is_serial = (barang.get("is_serial") or "N") == "Y"
+
+        if is_serial:
+            dlg = ImeiInputDialog(
+                self,
+                barang_id=barang["id"],
+                barang_nama=barang["nama"],
+                qty=qty,
+            )
+            if dlg.exec_() != QDialog.Accepted:
+                return  # user batal → jangan tambah item
+            serials = dlg.get_serials()
+            if len(serials) != qty:
+                QMessageBox.warning(self, "IMEI", "Jumlah IMEI tidak sesuai qty.")
+                return
+
         item = {
-            'barang_id': barang['id'],
-            'kode': barang['kode'],
-            'nama': barang['nama'],
-            'qty': qty,
-            'harga': harga,
-            'diskon': diskon,
-            'subtotal': subtotal,
-            'is_serial': barang['is_serial']
+            "barang_id": barang["id"],
+            "kode": barang["kode"],
+            "nama": barang["nama"],
+            "qty": qty,
+            "harga": harga,
+            "diskon": diskon,
+            "subtotal": subtotal,
+            "is_serial": "Y" if is_serial else "N",
+            "serials": serials,
         }
-        
+
         self.items.append(item)
         self.refresh_table()
         self.clear_input()
-        
-        # If serial number item, open serial input
-        if barang['is_serial'] == 'Y':
-            self.input_serial(barang['id'], qty)
-    
-    def input_serial(self, barang_id, qty):
-        dialog = SerialInputDialog(self, barang_id, qty)
-        dialog.exec_()
     
     def refresh_table(self):
         self.table.setRowCount(len(self.items))
@@ -280,71 +295,44 @@ class PembelianDialog(QDialog):
                 'admin'  # TODO: Get from login session
             ))
             
-            pembelian_id = db.cursor.lastrowid
+            pembelian_id = db.lastrowid
             
-            # Insert details and update stock
+            # Insert details, stock, and IMEI
             for item in self.items:
                 db.execute("""
                     INSERT INTO pembelian_detail (pembelian_id, barang_id, qty, harga, subtotal)
                     VALUES (%s, %s, %s, %s, %s)
                 """, (pembelian_id, item['barang_id'], item['qty'], item['harga'], item['subtotal']))
-                
-                # Update stock
+
                 db.execute("""
                     UPDATE barang SET stok = stok + %s WHERE id = %s
                 """, (item['qty'], item['barang_id']))
-                
-                # Record stock history
-                current_stock = db.fetchone("SELECT stok FROM barang WHERE id = %s", (item['barang_id'],))['stok']
+
+                current_stock = db.fetchone(
+                    "SELECT stok FROM barang WHERE id = %s", (item['barang_id'],)
+                )['stok']
                 db.execute("""
                     INSERT INTO stok_history (barang_id, tipe, qty, stok_akhir, referensi, keterangan)
                     VALUES (%s, 'in', %s, %s, %s, 'Pembelian')
                 """, (item['barang_id'], item['qty'], current_stock, self.txt_no_faktur.text()))
-            
-            # Update kas if cash
-            if status == 'lunas':
+
+                # Simpan IMEI jika barang serial
+                for imei in item.get("serials") or []:
+                    db.execute("""
+                        INSERT INTO imei (barang_id, imei, status, pembelian_id)
+                        VALUES (%s, %s, 'ready', %s)
+                    """, (item['barang_id'], imei, pembelian_id))
+
+            if status == 'lunas' and self.cmb_kas.currentData():
                 db.execute("""
                     UPDATE kas SET saldo = saldo - %s WHERE id = %s
                 """, (total, self.cmb_kas.currentData()))
-            
-            QMessageBox.information(self, "Sukses", f"Pembelian {self.txt_no_faktur.text()} berhasil disimpan!")
+
+            QMessageBox.information(
+                self, "Sukses",
+                f"Pembelian {self.txt_no_faktur.text()} berhasil disimpan!"
+            )
             self.accept()
-            
+
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Gagal menyimpan: {str(e)}")
-
-
-class SerialInputDialog(QDialog):
-    """Dialog untuk input serial number/IMEI"""
-    def __init__(self, parent=None, barang_id=None, qty=1):
-        super().__init__(parent)
-        self.barang_id = barang_id
-        self.qty = qty
-        self.serials = []
-        
-        self.setWindowTitle(f"Input Serial Number ({qty} unit)")
-        self.setGeometry(300, 300, 400, 300)
-        
-        layout = QVBoxLayout()
-        layout.addWidget(QLabel(f"Scan/Ketik {qty} serial number:"))
-        
-        self.txt_serial = QLineEdit()
-        self.txt_serial.returnPressed = self.add_serial
-        layout.addWidget(self.txt_serial)
-        
-        self.list_widget = QListWidget()
-        layout.addWidget(self.list_widget)
-        
-        btn_done = QPushButton("Selesai")
-        btn_done.clicked.connect(self.accept)
-        layout.addWidget(btn_done)
-        
-        self.setLayout(layout)
-    
-    def add_serial(self):
-        serial = self.txt_serial.text()
-        if serial and len(self.serials) < self.qty:
-            self.serials.append(serial)
-            self.list_widget.addItem(serial)
-            self.txt_serial.clear()
-            self.txt_serial.setFocus()

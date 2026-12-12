@@ -4,6 +4,7 @@ from PyQt5.QtGui import *
 from .master_dialog import MasterBarangDialog, MasterSupplierDialog, MasterPelangganDialog
 from .pembelian_dialog import PembelianDialog
 from .penjualan_dialog import PenjualanDialog
+from .imei_dialog import ImeiTrackingDialog
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -33,7 +34,7 @@ class MainWindow(QMainWindow):
         self.setup_laporan_tab()
         
         # Status bar
-        self.statusBar().showMessage("Ready | Database: MySQL | User: admin")
+        self.statusBar().showMessage("Ready | Database: SQLite (atau MySQL) | User: admin")
     
     def setup_dashboard_tab(self):
         widget = QWidget()
@@ -61,18 +62,23 @@ class MainWindow(QMainWindow):
         btn_jual = QPushButton("🛒 Penjualan Baru")
         btn_jual.setStyleSheet("font-size: 14px; padding: 15px; background: #27ae60; color: white;")
         btn_jual.clicked.connect(self.open_penjualan)
-        
+
         btn_beli = QPushButton("📦 Pembelian Baru")
         btn_beli.setStyleSheet("font-size: 14px; padding: 15px; background: #2980b9; color: white;")
         btn_beli.clicked.connect(self.open_pembelian)
-        
+
         btn_barang = QPushButton("📋 Data Barang")
         btn_barang.setStyleSheet("font-size: 14px; padding: 15px; background: #8e44ad; color: white;")
         btn_barang.clicked.connect(lambda: self.open_master('barang'))
-        
+
+        btn_imei = QPushButton("📱 Tracking IMEI")
+        btn_imei.setStyleSheet("font-size: 14px; padding: 15px; background: #16a085; color: white;")
+        btn_imei.clicked.connect(self.open_imei_tracking)
+
         actions_layout.addWidget(btn_jual)
         actions_layout.addWidget(btn_beli)
         actions_layout.addWidget(btn_barang)
+        actions_layout.addWidget(btn_imei)
         
         actions_group.setLayout(actions_layout)
         layout.addWidget(actions_group)
@@ -89,16 +95,21 @@ class MainWindow(QMainWindow):
         
         btn_barang = QPushButton("Data Barang")
         btn_barang.clicked.connect(lambda: self.open_master('barang'))
-        
+
         btn_supplier = QPushButton("Data Supplier")
         btn_supplier.clicked.connect(lambda: self.open_master('supplier'))
-        
+
         btn_pelanggan = QPushButton("Data Pelanggan")
         btn_pelanggan.clicked.connect(lambda: self.open_master('pelanggan'))
-        
+
+        btn_imei = QPushButton("📱 Tracking IMEI")
+        btn_imei.setStyleSheet("background:#16a085;color:white;")
+        btn_imei.clicked.connect(self.open_imei_tracking)
+
         toolbar.addWidget(btn_barang)
         toolbar.addWidget(btn_supplier)
         toolbar.addWidget(btn_pelanggan)
+        toolbar.addWidget(btn_imei)
         toolbar.addStretch()
         
         layout.addLayout(toolbar)
@@ -170,7 +181,13 @@ class MainWindow(QMainWindow):
     def open_pembelian(self):
         dialog = PembelianDialog(self)
         dialog.exec_()
-    
+        self.load_barang_data()
+
     def open_penjualan(self):
         dialog = PenjualanDialog(self)
+        dialog.exec_()
+        self.load_barang_data()
+
+    def open_imei_tracking(self):
+        dialog = ImeiTrackingDialog(self)
         dialog.exec_()
