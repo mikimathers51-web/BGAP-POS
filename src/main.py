@@ -1,14 +1,16 @@
 import sys
 import os
 
-# Ensure project root is in path (important for PyInstaller and direct run)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from PyQt5.QtWidgets import QApplication, QMessageBox
+from src.ui.login_dialog import LoginDialog
 from src.ui.main_window import MainWindow
 from src.database import db
+from src import session
+
 
 def main():
     app = QApplication(sys.argv)
@@ -16,6 +18,13 @@ def main():
     app.setStyle("Fusion")
 
     try:
+        # Init DB early (creates tables + default admin)
+        _ = db
+
+        login = LoginDialog()
+        if login.exec_() != login.Accepted:
+            sys.exit(0)
+
         window = MainWindow()
         window.show()
         sys.exit(app.exec_())
@@ -30,6 +39,8 @@ def main():
             db.close()
         except Exception:
             pass
+        session.clear()
+
 
 if __name__ == "__main__":
     main()
