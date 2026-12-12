@@ -1,162 +1,177 @@
-name: Build BGAP-POS v6.9 (Windows & Android)
+name: BGAP POS v6.9 - Windows + Android Build
 
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  # ==========================================
-  # 1. BUILD WINDOWS (.EXE & INSTALLER)
-  # ==========================================
-  build-windows:
-    name: Windows (${{ matrix.arch }})
-    runs-on: windows-latest
+  windows:
+    name: Windows ${{ matrix.arch }}
+    runs-on: windows-2022
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: x64
-            python-arch: x64
+            python_arch: x64
           - arch: x86
-            python-arch: x86
-
+            python_arch: x86
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Detect project root directory
-        id: detect
-        shell: pwsh
-        run: |
-          if (Test-Path "BGAP-POS-v6/requirements.txt") {
-            echo "dir=BGAP-POS-v6" >> $env:GITHUB_OUTPUT
-          } else {
-            echo "dir=." >> $env:GITHUB_OUTPUT
-          }
-
-      - name: Set up Python 3.8.10 (${{ matrix.arch }})
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.8.10
         uses: actions/setup-python@v5
         with:
           python-version: '3.8.10'
-          architecture: ${{ matrix.python-arch }}
-
+          architecture: ${{ matrix.python_arch }}
       - name: Install dependencies
-        working-directory: ${{ steps.detect.outputs.dir }}
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          if (Test-Path "requirements.txt") { pip install -r requirements.txt }
-          pip install pyinstaller pytest
-
-      - name: Run tests & compile executable
-        working-directory: ${{ steps.detect.outputs.dir }}
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller==5.13.2
+      - name: Test and compile
         shell: pwsh
         run: |
-          if (Test-Path "tests") { pytest }
-          pyinstaller --noconfirm --windowed --onefile `
-            --name "BGAP-POS-${{ matrix.arch }}" `
+          python -m compileall -q src run_sync_server.py
+          python -m unittest discover -s tests -v
+      - name: Build desktop application
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onedir --windowed --name "BGAP-POS" `
             --add-data "config.ini;." `
-            --paths "src" `
+            --hidden-import=PyQt5.sip `
+            --hidden-import=mysql.connector `
+            --hidden-import=mysql.connector.plugins.mysql_native_password `
             src/main.py
-
-      - name: Build Inno Setup Installer (if script exists)
-        working-directory: ${{ steps.detect.outputs.dir }}
+      - name: Build Sync API executable (prototype)
         shell: pwsh
         run: |
-          if (Test-Path "installer/BGAP-POS.iss") {
-            iscc "installer/BGAP-POS.iss"
-          }
-
-      - name: Upload Windows Build Artifacts
+          pyinstaller --noconfirm --clean --onedir --console --name "BGAP-Sync-API" `
+            --hidden-import=flask --hidden-import=werkzeug `
+            --add-data "config.ini;." `
+            run_sync_server.py
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+      - name: Build installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyArch=${{ matrix.arch }}" installer/BGAP-POS.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: BGAP-POS-Windows-${{ matrix.arch }}
+          name: BGAP-POS-v6.9-Windows-${{ matrix.arch }}
           path: |
-            ${{ steps.detect.outputs.dir }}/dist/*.exe
-            ${{ steps.detect.outputs.dir }}/installer/Output/*.exe
-          if-no-files-found: warn
+            dist/BGAP-POS/**
+            dist/BGAP-Sync-API/**
+            release/*.exe
+          if-no-files-found: error
+          retention-days: 30
 
-  # ==========================================
-  # 2. BUILD ANDROID (.APK)
-  # ==========================================
-  build-android:
+  android:
     name: Android APK
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Detect Android project directory
-        id: detect
-        run: |
-          if [ -d "BGAP-POS-v6/android" ]; then
-            echo "dir=BGAP-POS-v6/android" >> $GITHUB_OUTPUT
-          else
-            echo "dir=android" >> $GITHUB_OUTPUT
-          fi
-
+      - uses: actions/checkout@v4
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
+          distribution: temurin
           java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Gradle
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
-      - name: Grant execute permission for gradlew (if present)
-        working-directory: ${{ steps.detect.outputs.dir }}
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Accept licenses and install SDK 35
+        shell: bash
         run: |
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-          fi
-
-      - name: Run Unit Tests & Build Debug/Release APK
-        working-directory: ${{ steps.detect.outputs.dir }}
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Restore Android release keystore (when configured)
+        shell: bash
+        env:
+          BGAP_KEYSTORE_BASE64: ${{ secrets.BGAP_KEYSTORE_BASE64 }}
+          BGAP_KEYSTORE_PASSWORD: ${{ secrets.BGAP_KEYSTORE_PASSWORD }}
+          BGAP_KEY_ALIAS: ${{ secrets.BGAP_KEY_ALIAS }}
+          BGAP_KEY_PASSWORD: ${{ secrets.BGAP_KEY_PASSWORD }}
+          BGAP_KEYSTORE_PATH: ${{ runner.temp }}/bgap-release.jks
         run: |
-          if [ -f "./gradlew" ]; then
-            ./gradlew testDebugUnitTest assembleDebug --stacktrace
+          if [ -n "$BGAP_KEYSTORE_BASE64" ]; then
+            echo "$BGAP_KEYSTORE_BASE64" | base64 --decode > "$BGAP_KEYSTORE_PATH"
+            echo "BGAP_KEYSTORE_PATH=$BGAP_KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "BGAP_KEYSTORE_PASSWORD=$BGAP_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "BGAP_KEY_ALIAS=$BGAP_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "BGAP_KEY_PASSWORD=$BGAP_KEY_PASSWORD" >> "$GITHUB_ENV"
           else
-            gradle testDebugUnitTest assembleDebug --stacktrace
+            echo "Keystore secrets not configured; release APK will be unsigned."
           fi
-
-      - name: Upload Android APK Artifact
+      - name: Compile Android debug and release APKs
+        working-directory: android
+        run: gradle --no-daemon clean :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - name: Rename Android APK artifacts
+        shell: bash
+        run: |
+          mkdir -p release-android
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-android/BGAP-POS-Android-debug.apk
+          cp android/app/build/outputs/apk/release/app-release.apk release-android/BGAP-POS-Android-release.apk
+      - name: Upload Android APKs
         uses: actions/upload-artifact@v4
         with:
-          name: BGAP-POS-Android-APK
-          path: ${{ steps.detect.outputs.dir }}/app/build/outputs/apk/**/*.apk
-          if-no-files-found: warn
+          name: BGAP-POS-v6.9-Android-APKs
+          path: release-android/*.apk
+          if-no-files-found: error
+          retention-days: 30
 
-  # ==========================================
-  # 3. SOURCE ARCHIVE (.ZIP)
-  # ==========================================
-  source-zip:
+  android-device-tests:
+    name: Android UI test API ${{ matrix.api-level }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [23, 24, 26, 28, 29, 30, 31, 33, 34, 35]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+      - name: Android instrumented test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          arch: x86_64
+          profile: pixel_2
+          working-directory: android
+          script: gradle --no-daemon :app:connectedDebugAndroidTest
+
+  source-package:
     name: Source ZIP
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Create clean source archive
+      - uses: actions/checkout@v4
+      - name: Create source archive
         run: |
-          zip -r BGAP-POS-v6.9-source.zip . -x "*.git*" "*__pycache__*" "*.gradle*"
-
-      - name: Upload Source ZIP
+          zip -r BGAP-POS-v6.9-Full-Source.zip . \
+            -x '.git/*' '*/.gradle/*' '*/build/*' '*/__pycache__/*' '*.pyc'
+      - name: Upload source archive
         uses: actions/upload-artifact@v4
         with:
-          name: BGAP-POS-v6.9-Source-ZIP
-          path: BGAP-POS-v6.9-source.zip
-```[cite: 1, 2]
-
-### Catatan Penggunaan
-* **Kompatibel `gradlew` maupun `gradle` sistem:** Jika di dalam folder `android/gradle/wrapper/` belum terdapat file `gradle-wrapper.jar`, skrip di atas otomatis menggunakan Gradle 8.9 yang diinstal oleh GitHub Actions sehingga proses build tidak akan terhenti.[cite: 1, 2]
-* **Unduh Hasil Build:** Setelah semua tanda centang hijau muncul di tab **Actions**, gulir ke paling bawah halaman hasil *workflow run* tersebut pada bagian **Artifacts** untuk mengunduh file `.exe` dan `.apk`.
-
-Apakah Anda juga ingin menambahkan langkah penandatanganan (*signing*) keystore otomatis untuk rilis APK produksi (`assembleRelease`)?
+          name: BGAP-POS-v6.9-Full-Source
+          path: BGAP-POS-v6.9-Full-Source.zip
+          if-no-files-found: error
+          retention-days: 30
