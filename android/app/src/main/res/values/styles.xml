@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.BGAPPOS" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/bgap_accent</item>
+        <item name="android:statusBarColor">@color/bgap_primary_dark</item>
+        <item name="android:navigationBarColor">@color/bgap_primary_dark</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
