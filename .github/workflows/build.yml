@@ -67,7 +67,16 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyArch=${{ matrix.arch }}" installer/BGAP-POS.iss
+          $candidates = @(
+            (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe')
+          ) | Where-Object { Test-Path $_ }
+          if (-not $candidates) { throw 'ISCC.exe tidak ditemukan' }
+          $iscc = $candidates[0]
+          Write-Host "Memakai $iscc"
+          $script = (Resolve-Path 'installer\BGAP-POS.iss').Path
+          Get-ChildItem dist | Out-String | Write-Host
+          & $iscc "/DMyArch=${{ matrix.arch }}" $script
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
