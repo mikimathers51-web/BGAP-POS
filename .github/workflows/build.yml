@@ -159,6 +159,15 @@ jobs:
         with:
           cmdline-tools-version: 12266719
           packages: platform-tools
+      - name: Install SDK 35 platform and build-tools
+        shell: bash
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Enable KVM for the emulator
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
       - name: Android instrumented test
         uses: reactivecircus/android-emulator-runner@v2
         with:
