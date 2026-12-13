@@ -1,4 +1,4 @@
-name: BGAP POS v6.9 - Windows + Android Build
+name: BGAP POS v6.9.1 - Windows + Android Build
 
 on:
   push:
@@ -14,6 +14,9 @@ permissions:
 jobs:
   windows:
     name: Windows ${{ matrix.arch }}
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: '1'
     runs-on: windows-2022
     strategy:
       fail-fast: false
@@ -69,7 +72,7 @@ jobs:
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: BGAP-POS-v6.9-Windows-${{ matrix.arch }}
+          name: BGAP-POS-v6.9.1-Windows-${{ matrix.arch }}
           path: |
             dist/BGAP-POS/**
             dist/BGAP-Sync-API/**
@@ -93,6 +96,9 @@ jobs:
           gradle-version: '8.9'
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          packages: platform-tools
       - name: Accept licenses and install SDK 35
         shell: bash
         run: |
@@ -128,7 +134,7 @@ jobs:
       - name: Upload Android APKs
         uses: actions/upload-artifact@v4
         with:
-          name: BGAP-POS-v6.9-Android-APKs
+          name: BGAP-POS-v6.9.1-Android-APKs
           path: release-android/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -150,6 +156,9 @@ jobs:
         with:
           gradle-version: '8.9'
       - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          packages: platform-tools
       - name: Android instrumented test
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -166,12 +175,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Create source archive
         run: |
-          zip -r BGAP-POS-v6.9-Full-Source.zip . \
+          zip -r BGAP-POS-v6.9.1-Full-Source.zip . \
             -x '.git/*' '*/.gradle/*' '*/build/*' '*/__pycache__/*' '*.pyc'
       - name: Upload source archive
         uses: actions/upload-artifact@v4
         with:
-          name: BGAP-POS-v6.9-Full-Source
-          path: BGAP-POS-v6.9-Full-Source.zip
+          name: BGAP-POS-v6.9.1-Full-Source
+          path: BGAP-POS-v6.9.1-Full-Source.zip
           if-no-files-found: error
           retention-days: 30
