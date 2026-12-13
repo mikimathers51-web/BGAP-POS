@@ -29,3 +29,9 @@ Tambahkan repository Actions secrets `BGAP_KEYSTORE_BASE64`, `BGAP_KEYSTORE_PASS
 
 ## Android QA
 Workflow menjalankan UI instrumentation tests pada API 23, 24, 26, 28, 29, 30, 31, 33, 34, dan 35. Pengujian fisik kamera/barcode (terutama cahaya rendah dan barcode rusak) tetap harus dilakukan manual. Lihat `docs/ANDROID-RELEASE-CHECKLIST-v6.9.md`.
+
+
+## Patch v6.9.1
+
+- Windows: UTF-8 environment dan log database ASCII.
+- Android: setup SDK tidak lagi meminta package `tools` yang deprecated.

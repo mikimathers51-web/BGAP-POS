@@ -42,3 +42,13 @@ API dijalankan melalui `run_sync_server.py`. Untuk penggunaan produksi, jalankan
 - YAML workflow berhasil diparse secara lokal.
 - ZIP diuji dengan `unzip -t`.
 - Build Gradle/APK dan installer Windows belum dieksekusi pada lingkungan ini; keberhasilan harus dikonfirmasi pada GitHub Actions.
+
+
+## Catatan perbaikan v6.9.1 berdasarkan log GitHub Actions
+
+- Output koneksi database menggunakan teks ASCII `[OK]`, menghindari `UnicodeEncodeError` pada Windows CP1252.
+- Job Windows menetapkan `PYTHONIOENCODING=utf-8` dan `PYTHONUTF8=1`.
+- Setup Android SDK secara eksplisit hanya meminta `platform-tools`, bukan paket `tools` lama yang sudah tidak tersedia.
+- Setup SDK yang sama diterapkan pada job APK dan seluruh job emulator API 23–35.
+
+Catatan: hasil build APK/installer tetap harus dikonfirmasi dari run GitHub Actions setelah patch ini diunggah. APK belum boleh dianggap teruji sebelum job `:app:assembleDebug`, `:app:assembleRelease`, dan pengujian emulator benar-benar selesai.
