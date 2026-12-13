@@ -83,7 +83,7 @@ class Database:
         self.connection.row_factory = sqlite3.Row
         self.cursor = self.connection.cursor()
         self.cursor.execute("PRAGMA foreign_keys = ON")
-        print(f"✓ Connected to SQLite: {db_path}")
+        print(f"[OK] Connected to SQLite: {db_path}")
 
     def _connect_mysql(self):
         cfg = self.config["database"]
@@ -98,7 +98,7 @@ class Database:
         self.cursor.execute(f"CREATE DATABASE IF NOT EXISTS `{db_name}`")
         self.cursor.execute(f"USE `{db_name}`")
         self.connection.commit()
-        print(f"✓ Connected to MySQL database: {db_name}")
+        print(f"[OK] Connected to MySQL database: {db_name}")
 
     def _adapt_sql(self, sql: str) -> str:
         if self.engine == "sqlite":
@@ -176,7 +176,7 @@ class Database:
                 "INSERT INTO kas (kode, nama, saldo) VALUES (%s, %s, %s)",
                 ("KAS1", "Kas Utama", 0),
             )
-        print("✓ Database schema initialized")
+        print("[OK] Database schema initialized")
 
     # (tabel, kolom, tipe_sqlite, tipe_mysql)
     _MIGRATIONS = [
